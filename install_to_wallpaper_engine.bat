@@ -61,6 +61,6 @@ if errorlevel 1 (
 
 echo.
 echo [OK] Installed successfully!
-echo Open Wallpaper Engine -^> Installed -^> "沉浸音频遥测 HUD (Paper)"
+echo Open Wallpaper Engine -^> Installed -^> "Hi-Fi 音频可视化面板 · 3D频谱 / 结像 / 歌词 [Paper]"
 echo Optional: Run "micro-agent\hud-media-keys.exe" (or "micro-agent\install_autostart.bat") for 60Hz WASAPI + offline DR/LUFS/BPM/waveform telemetry.
 pause

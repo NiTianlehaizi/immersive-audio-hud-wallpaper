@@ -1,4 +1,4 @@
-# Immersive Audio Telemetry HUD — Wallpaper Engine Port (`v1.0.0`)
+# Hi-Fi 音频可视化面板 · 3D频谱 / 结像 / 歌词 [Paper] (`v1.0.0`)
 
 [![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](./LICENSE)
 [![Platform: Windows / Wallpaper Engine](https://img.shields.io/badge/Wallpaper%20Engine-Web%20Wallpaper-blueviolet.svg)](https://store.steampowered.com/app/431960/Wallpaper_Engine/)
@@ -44,7 +44,7 @@
 ## 2. 快速上手
 
 ### 方式 A：通过 Steam 创意工坊使用（推荐）
-1. 在 Steam Wallpaper Engine 创意工坊订阅并应用 **「沉浸音频遥测 HUD (Paper)」**；
+1. 在 Steam Wallpaper Engine 创意工坊订阅并应用 **「Hi-Fi 音频可视化面板 · 3D频谱 / 结像 / 歌词 [Paper]」**；
 2. 播放任意播放器音乐即可直接生效，右侧属性栏与壁纸左上角「设置」均可自定义封面形状、背景频谱地形、字体字号、明暗主题等。
 
 ### 方式 B：从源码构建 / 本地导入

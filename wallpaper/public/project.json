@@ -1,5 +1,5 @@
 {
-  "title": "沉浸音频遥测 HUD (Paper)",
+  "title": "Hi-Fi 音频可视化面板 · 3D频谱 / 结像 / 歌词 [Paper]",
   "description": "整体 UI 视觉设计与核心遥测算法源自开源项目 NereaFantasia/foo-webview-default-theme (Paper 沉浸视图，AGPL-3.0-only)，本项目为其非官方 Steam Wallpaper Engine 移植版（v1.0.0）。纯 Web 壁纸开箱即用，支持全平台播放器；可选搭配 GitHub 开源 82KB 原生 C 微引擎解锁全平台 60Hz WASAPI 真波形频谱、1440 点结像与全局播控，foobar2000 用户另可加装 foo_beefweb 解锁整曲/CUE 离线分析、Seek、内嵌歌词与无损规格。",
   "type": "web",
   "file": "index.html",

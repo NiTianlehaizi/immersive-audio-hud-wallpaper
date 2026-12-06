@@ -7,7 +7,7 @@
 ## 中文简介（BBCode，直接粘贴至 Steam 创意工坊）
 
 ```bbcode
-[h1]沉浸音频遥测 HUD (Paper) — v1.0.0[/h1]
+[h1]Hi-Fi 音频可视化面板 · 3D频谱 / 结像 / 歌词 [Paper] — v1.0.0[/h1]
 
 [b]非官方 Wallpaper Engine 移植版[/b] — 本壁纸的[b]整体 UI 视觉设计、Paper 工程图纸美学、3D 频谱地形、CRT 结像与遥测排版[/b]均完整源自开源 foobar2000 主题 [url=https://github.com/NereaFantasia/foo-webview-default-theme]NereaFantasia/foo-webview-default-theme[/url]（Copyright © NereaFantasia）。本项目负责将其移植适配至 Steam Wallpaper Engine，提供零脚本纯净 Web 壁纸与全平台播放器支持。
 
@@ -41,7 +41,7 @@
 ## English Description (BBCode)
 
 ```bbcode
-[h1]Immersive Audio Telemetry HUD (Paper) — v1.0.0[/h1]
+[h1]Paper Hi-Fi Audio Visualizer · 3D Spectrum / Vectorscope / Lyrics — v1.0.0[/h1]
 
 An unofficial [b]Steam Wallpaper Engine (Web)[/b] port of the Paper Immersive View. The [b]entire UI visual design, Paper drafting-sheet layout, 3D SDF terrain aesthetic, CRT vectorscope, and core telemetry visuals[/b] originate from [url=https://github.com/NereaFantasia/foo-webview-default-theme]NereaFantasia/foo-webview-default-theme[/url] (Copyright © NereaFantasia).
 100% pure Web Wallpaper (zero bundled executables or scripts) — works out of the box with any Windows media player!
