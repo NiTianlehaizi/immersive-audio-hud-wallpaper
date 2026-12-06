@@ -1,0 +1,80 @@
+name: Release v1.x (Web Wallpaper + Native C Micro-Engine)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: wallpaper/pnpm-lock.yaml
+
+      - name: Build single-file Wallpaper Engine Web Wallpaper
+        shell: pwsh
+        run: |
+          pnpm --dir wallpaper install --frozen-lockfile
+          pnpm --dir wallpaper build
+          Get-Content wallpaper/dist/project.json -Raw -Encoding UTF8 | ConvertFrom-Json | Select-Object title, type, file
+
+      - name: Compile 82 KB Native Win32 C Micro-Engine (zero warnings)
+        shell: pwsh
+        run: |
+          gcc --version
+          Set-Location micro-agent
+          gcc -O2 -s -mwindows -Wall -Wextra -o hud-media-keys.exe hud_media_keys.c dsp_wasapi.c track_analyzer.c -lws2_32 -luser32 -lcomdlg32 -lole32 -luuid -lwinmm -lm -static-libgcc
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-Item hud-media-keys.exe | Select-Object Name, Length
+
+      - name: Package release artifacts & SHA256SUMS
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_NAME -like "v*") { $env:GITHUB_REF_NAME } else { "v1.0.0-dev" }
+          New-Item -ItemType Directory -Force -Path release_out | Out-Null
+
+          # 1. Pure Wallpaper Engine Web Wallpaper bundle (zero .exe, zero scripts)
+          Compress-Archive -Path "wallpaper/dist/*" -DestinationPath "release_out/immersive-audio-hud-wallpaper-$tag.zip" -Force
+
+          # 2. Optional Native Win32 C Micro-Engine Companion bundle
+          New-Item -ItemType Directory -Force -Path staging_companion | Out-Null
+          Copy-Item "micro-agent/hud-media-keys.exe" "staging_companion/"
+          Copy-Item "micro-agent/install_autostart.bat" "staging_companion/"
+          Copy-Item "micro-agent/uninstall_autostart.bat" "staging_companion/"
+          Copy-Item "tools/setup_beefweb_cors.bat" "staging_companion/"
+          Copy-Item "LICENSE" "staging_companion/"
+          Copy-Item "THIRD_PARTY_NOTICES.md" "staging_companion/"
+          Compress-Archive -Path "staging_companion/*" -DestinationPath "release_out/hud-media-keys-companion-$tag-win64.zip" -Force
+
+          # 3. Generate SHA256SUMS.txt
+          Get-ChildItem release_out/*.zip | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          } | Set-Content -Encoding ASCII "release_out/SHA256SUMS.txt"
+          Get-Content "release_out/SHA256SUMS.txt"
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release_out/*.zip
+            release_out/SHA256SUMS.txt

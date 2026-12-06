@@ -1,0 +1,22 @@
+# Dependencies & build outputs
+node_modules/
+wallpaper/dist/
+wallpaper/tsconfig.tsbuildinfo
+*.log
+
+# Third-party reference archives (never commit upstream/external binaries)
+foo-webview-default-theme-*.zip
+*.fb2k-component
+
+# Compiled binaries (built & published transparently via GitHub Actions Releases)
+micro-agent/*.exe
+
+# Legacy local Python bridge & virtualenvs (excluded from zero-Python v1.0.0 repo)
+bridge/
+.venv/
+__pycache__/
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+*.tmp

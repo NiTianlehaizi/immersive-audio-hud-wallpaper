@@ -1,0 +1,359 @@
+{
+  "title": "沉浸音频遥测 HUD (Paper)",
+  "description": "整体 UI 视觉设计与核心遥测算法源自开源项目 NereaFantasia/foo-webview-default-theme (Paper 沉浸视图，AGPL-3.0-only)，本项目为其非官方 Steam Wallpaper Engine 移植版（v1.0.0）。纯 Web 壁纸开箱即用，支持全平台播放器；可选搭配 GitHub 开源 82KB 原生 C 微引擎解锁全平台 60Hz WASAPI 真波形频谱、1440 点结像与全局播控，foobar2000 用户另可加装 foo_beefweb 解锁整曲/CUE 离线分析、Seek、内嵌歌词与无损规格。",
+  "type": "web",
+  "file": "index.html",
+  "preview": "preview.jpg",
+  "general": {
+    "supportsaudioprocessing": true,
+    "localization": {
+      "zh-chs": {
+        "ui_guide_overview": "<b>━━ 使用说明 (v1.0.0) ━━</b><br/>• <b>开箱即用</b>：无需任何插件，直接播放音乐即支持全平台音频可视化、在线歌词与封面取色。<br/>• <b>可选增强 ①（全平台通用：82KB 原生 C 微引擎）</b>：前往 <a href='https://github.com/NiTianlehaizi/immersive-audio-hud-wallpaper/releases'>GitHub Releases</a> 自愿下载开源 hud-media-keys.exe，网易云/QQ音乐/Spotify/浏览器/fb2k 全平台解锁 60Hz WASAPI 真波形频谱、3D 地形、1440 点真结像、真实响度、全局播控与 Fonts 目录选字。<br/>• <b>可选增强 ②（foobar2000 专属：foo_beefweb）</b>：安装 <a href='https://github.com/hyperblast/beefweb'>foo_beefweb</a> 可额外解锁整曲/.cue 离线 DR/BPM/640 槽三频波形、进度条 Seek、无损规格、内嵌歌词与软件音量自动补偿。<br/>• <b>音量提示</b>：非 foobar2000 播放器请保持软件内 100% 音量，用 Windows 系统总音量或声卡旋钮控音。",
+        "ui_guide_appearance": "<b>━━ 外观与显示自定义 ━━</b><br/>壁纸内设置自动永久保存（因 WE 接口为单向，壁纸左上角改动不会反向更新此处滑块显示，但重启仍生效）；隐藏顶部按钮后双击左上角可恢复。",
+        "ui_guide_fonts": "<b>━━ 字体与字号（按位置分类自定义）━━</b><br/>壁纸区分三个字体位置：① 歌名/歌手/主界面、② 遥测数字/标尺等宽字、③ 底部同步歌词，可分别自选 C:\\Windows\\Fonts 下的 .ttf/.otf（留空即使用默认字体）。",
+        "ui_guide_advanced": "<b>━━ 可选增强通道与播控快捷键 ━━</b><br/>项目源码：<a href='https://github.com/NiTianlehaizi/immersive-audio-hud-wallpaper'>NiTianlehaizi/immersive-audio-hud-wallpaper</a> · foo_beefweb：<a href='https://github.com/hyperblast/beefweb'>hyperblast/beefweb</a><br/>整体 UI 视觉设计与核心算法源自 <a href='https://github.com/NereaFantasia/foo-webview-default-theme'>NereaFantasia/foo-webview-default-theme</a>（非官方 WE 移植 · AGPL-3.0-only）",
+        "ui_datasource": "数据源模式",
+        "ui_datasource_auto": "自动融合（原生 / 原生微引擎 / foo_beefweb）",
+        "ui_datasource_beefweb": "直连 foobar2000 (foo_beefweb 插件)",
+        "ui_datasource_native": "仅壁纸引擎原生（支持全平台播放器）",
+        "ui_datasource_demo": "演示信号预览",
+        "ui_microagenturl": "① 82KB 原生 C 微引擎地址 (全平台可选，默认 127.0.0.1:28766)",
+        "ui_beefweburl": "② foobar2000 foo_beefweb 地址 (fb2k 可选，默认 127.0.0.1:8880)",
+        "ui_uiscale": "界面缩放倍率",
+        "ui_fontmode": "字体自定义模式",
+        "ui_font_default": "全部使用默认字体",
+        "ui_font_custom": "按位置分区域自选字体（展开下方 3 项）",
+        "ui_customfontfile": "① 歌名 / 歌手 / 主界面字体 (留空=默认)",
+        "ui_custommonofontfile": "② 遥测数字 / 标尺等宽字体 (留空=默认)",
+        "ui_customlyricsfontfile": "③ 底部同步歌词字体 (留空=跟随主界面)",
+        "ui_fontscale": "全局字号大小倍率",
+        "ui_lyricsfontscale": "底部歌词独立字号倍率",
+        "ui_theme": "纸面明暗主题",
+        "ui_theme_dark": "深色纸面",
+        "ui_theme_light": "浅色纸面",
+        "ui_dynamiccolor": "封面 HCT 动态取色",
+        "ui_washmode": "封面色彩底晕",
+        "ui_wash_flow": "柔和流动",
+        "ui_wash_static": "静态氛围",
+        "ui_wash_off": "关闭",
+        "ui_schemecolor": "默认强调色（无封面时）",
+        "ui_discmode": "封面显示形状（圆形唱片 / 方形封面）",
+        "ui_cover_disc": "圆形旋转唱片",
+        "ui_cover_square": "方形封面",
+        "ui_showterrain": "显示背景频谱（3D 曲线频谱地形）",
+        "ui_showcompass": "显示工程网格与指南针刻度",
+        "ui_showlyrics": "显示同步歌词胶囊",
+        "ui_showtopchrome": "显示顶部悬浮控制栏（左上/右上角按钮）",
+        "ui_minimalmode": "精简封面模式（仅显示居中封面）",
+        "ui_waveformmode": "波形进度条样式",
+        "ui_wf_rms": "全频 RMS",
+        "ui_wf_weighted": "A 计权",
+        "ui_wf_midhigh": "中高频",
+        "ui_wf_layers": "三频叠加（默认）",
+        "ui_wf_lanes": "三频分道",
+        "ui_audiosensitivity": "原生音频灵敏度增益",
+        "ui_hotkeyplaypause": "播放/暂停快捷键预设（亦可在壁纸左上角拼装）",
+        "ui_hotkeyprev": "上一曲快捷键预设",
+        "ui_hotkeynext": "下一曲快捷键预设",
+        "ui_hk_auto": "自动（foo_beefweb / 微引擎媒体键）"
+      },
+      "en-us": {
+        "ui_guide_overview": "<b>━━ Quick Guide (v1.0.0) ━━</b><br/>• <b>Out of the Box</b>: Works immediately with any player via Wallpaper Engine native audio, online lyrics & cover palette.<br/>• <b>Optional ① (All Players: 82 KB Native C Micro-Engine)</b>: Download open-source hud-media-keys.exe from <a href='https://github.com/NiTianlehaizi/immersive-audio-hud-wallpaper/releases'>GitHub Releases</a> to unlock 60Hz WASAPI spectrum, 3D terrain, 1440-pt stereo PCM vectorscope, true LUFS, global media keys & Fonts picker for Spotify/NetEase/browsers/fb2k.<br/>• <b>Optional ② (foobar2000 Only: foo_beefweb)</b>: Install <a href='https://github.com/hyperblast/beefweb'>foo_beefweb</a> to additionally unlock full-track/.cue offline DR/BPM/640-bucket 3-band waveform, seek, lossless specs, embedded lyrics & automatic volume compensation.<br/>• <b>Volume Tip</b>: For non-fb2k players, keep player volume at 100% and adjust loudness via Windows master volume or DAC knob.",
+        "ui_guide_appearance": "<b>━━ Appearance & Display ━━</b><br/>In-HUD settings persist across reboots (WE API is one-way so in-HUD changes do not update sidebar sliders, but stay active); double-click top-left corner to restore hidden top controls.",
+        "ui_guide_fonts": "<b>━━ Fonts & Typography (By Region) ━━</b><br/>Customize each typographic role independently using local .ttf/.otf files from C:\\Windows\\Fonts (leave blank for default).",
+        "ui_guide_advanced": "<b>━━ Optional Companion Channels & Hotkeys ━━</b><br/>Repo: <a href='https://github.com/NiTianlehaizi/immersive-audio-hud-wallpaper'>NiTianlehaizi/immersive-audio-hud-wallpaper</a> · foo_beefweb: <a href='https://github.com/hyperblast/beefweb'>hyperblast/beefweb</a><br/>Entire UI design & core algorithms by <a href='https://github.com/NereaFantasia/foo-webview-default-theme'>NereaFantasia/foo-webview-default-theme</a> (Unofficial WE port · AGPL-3.0-only)",
+        "ui_datasource": "Data Source Mode",
+        "ui_datasource_auto": "Smart Auto (WE Native / Micro-Engine / foo_beefweb)",
+        "ui_datasource_beefweb": "Direct foobar2000 (foo_beefweb plugin)",
+        "ui_datasource_native": "Wallpaper Engine Native Only (All Players)",
+        "ui_datasource_demo": "Demo Signal Preview",
+        "ui_microagenturl": "① 82KB Native C Micro-Engine URL (All Players, Optional)",
+        "ui_beefweburl": "② Direct foo_beefweb URL (foobar2000 Only, Optional)",
+        "ui_uiscale": "UI Scale Multiplier",
+        "ui_fontmode": "Font Customization Mode",
+        "ui_font_default": "Default Fonts (All Regions)",
+        "ui_font_custom": "Custom Fonts by Region (Expand 3 Slots Below)",
+        "ui_customfontfile": "① Title / Artist / Main UI Font (blank = default)",
+        "ui_custommonofontfile": "② Telemetry Numbers / Monospace Font (blank = default)",
+        "ui_customlyricsfontfile": "③ Bottom Lyrics Font (blank = follow Main UI)",
+        "ui_fontscale": "Global Font Size Multiplier",
+        "ui_lyricsfontscale": "Lyrics Font Size Multiplier",
+        "ui_theme": "Paper Theme",
+        "ui_theme_dark": "Dark Paper",
+        "ui_theme_light": "Light Paper",
+        "ui_dynamiccolor": "Dynamic Cover Color (HCT)",
+        "ui_washmode": "Cover Color Wash",
+        "ui_wash_flow": "Flowing",
+        "ui_wash_static": "Static",
+        "ui_wash_off": "Off",
+        "ui_schemecolor": "Fallback Accent Color",
+        "ui_discmode": "Cover Shape (Circular Disc / Square)",
+        "ui_cover_disc": "Circular Spinning Disc",
+        "ui_cover_square": "Square Cover",
+        "ui_showterrain": "Show Background Spectrum (3D Curved Terrain)",
+        "ui_showcompass": "Show Drafting Grid & Compass",
+        "ui_showlyrics": "Show Synced Lyrics",
+        "ui_showtopchrome": "Show Top Floating Controls (Top-Left/Right)",
+        "ui_minimalmode": "Minimal Cover Mode (Hide Telemetry Sheet)",
+        "ui_waveformmode": "Waveform Display Mode",
+        "ui_wf_rms": "Full-band RMS",
+        "ui_wf_weighted": "A-Weighted",
+        "ui_wf_midhigh": "Mid-High Focus",
+        "ui_wf_layers": "3-Band Layered (Default)",
+        "ui_wf_lanes": "3-Band Split Lanes",
+        "ui_audiosensitivity": "Native Audio Gain",
+        "ui_hotkeyplaypause": "Play/Pause Hotkey Preset (or compose in HUD panel)",
+        "ui_hotkeyprev": "Previous Track Hotkey Preset",
+        "ui_hotkeynext": "Next Track Hotkey Preset",
+        "ui_hk_auto": "Auto (foo_beefweb / Micro-Engine Media Keys)"
+      }
+    },
+    "properties": {
+      "guide_overview": {
+        "order": 0,
+        "text": "ui_guide_overview",
+        "type": "text"
+      },
+      "guide_appearance": {
+        "order": 1,
+        "text": "ui_guide_appearance",
+        "type": "text"
+      },
+      "discmode": {
+        "order": 2,
+        "text": "ui_discmode",
+        "type": "combo",
+        "value": "disc",
+        "options": [
+          { "label": "ui_cover_disc", "value": "disc" },
+          { "label": "ui_cover_square", "value": "square" }
+        ]
+      },
+      "showterrain": {
+        "order": 3,
+        "text": "ui_showterrain",
+        "type": "bool",
+        "value": true
+      },
+      "showcompass": {
+        "order": 4,
+        "text": "ui_showcompass",
+        "type": "bool",
+        "value": true
+      },
+      "showlyrics": {
+        "order": 5,
+        "text": "ui_showlyrics",
+        "type": "bool",
+        "value": true
+      },
+      "showtopchrome": {
+        "order": 6,
+        "text": "ui_showtopchrome",
+        "type": "bool",
+        "value": true
+      },
+      "minimalmode": {
+        "order": 7,
+        "text": "ui_minimalmode",
+        "type": "bool",
+        "value": false
+      },
+      "theme": {
+        "order": 8,
+        "text": "ui_theme",
+        "type": "combo",
+        "value": "dark",
+        "options": [
+          { "label": "ui_theme_dark", "value": "dark" },
+          { "label": "ui_theme_light", "value": "light" }
+        ]
+      },
+      "dynamiccolor": {
+        "order": 9,
+        "text": "ui_dynamiccolor",
+        "type": "bool",
+        "value": true
+      },
+      "washmode": {
+        "order": 10,
+        "text": "ui_washmode",
+        "type": "combo",
+        "value": "flow",
+        "options": [
+          { "label": "ui_wash_flow", "value": "flow" },
+          { "label": "ui_wash_static", "value": "static" },
+          { "label": "ui_wash_off", "value": "off" }
+        ]
+      },
+      "schemecolor": {
+        "order": 11,
+        "text": "ui_schemecolor",
+        "type": "color",
+        "value": "0.83 0.62 0.96"
+      },
+      "waveformmode": {
+        "order": 12,
+        "text": "ui_waveformmode",
+        "type": "combo",
+        "value": "layers",
+        "options": [
+          { "label": "ui_wf_rms", "value": "rms" },
+          { "label": "ui_wf_weighted", "value": "weighted" },
+          { "label": "ui_wf_midhigh", "value": "midHigh" },
+          { "label": "ui_wf_layers", "value": "layers" },
+          { "label": "ui_wf_lanes", "value": "lanes" }
+        ]
+      },
+      "uiscale": {
+        "order": 13,
+        "text": "ui_uiscale",
+        "type": "slider",
+        "min": 0.7,
+        "max": 1.35,
+        "precision": 2,
+        "step": 0.05,
+        "value": 1.0,
+        "editable": true
+      },
+      "guide_fonts": {
+        "order": 14,
+        "text": "ui_guide_fonts",
+        "type": "text"
+      },
+      "fontmode": {
+        "order": 15,
+        "text": "ui_fontmode",
+        "type": "combo",
+        "value": "default",
+        "options": [
+          { "label": "ui_font_default", "value": "default" },
+          { "label": "ui_font_custom", "value": "custom" }
+        ]
+      },
+      "customfontfile": {
+        "order": 16,
+        "text": "ui_customfontfile",
+        "type": "file",
+        "value": "",
+        "condition": "fontmode.value == 'custom'"
+      },
+      "custommonofontfile": {
+        "order": 17,
+        "text": "ui_custommonofontfile",
+        "type": "file",
+        "value": "",
+        "condition": "fontmode.value == 'custom'"
+      },
+      "customlyricsfontfile": {
+        "order": 18,
+        "text": "ui_customlyricsfontfile",
+        "type": "file",
+        "value": "",
+        "condition": "fontmode.value == 'custom'"
+      },
+      "fontscale": {
+        "order": 19,
+        "text": "ui_fontscale",
+        "type": "slider",
+        "min": 0.75,
+        "max": 1.4,
+        "precision": 2,
+        "step": 0.05,
+        "value": 1.0,
+        "editable": true
+      },
+      "lyricsfontscale": {
+        "order": 20,
+        "text": "ui_lyricsfontscale",
+        "type": "slider",
+        "min": 0.75,
+        "max": 1.5,
+        "precision": 2,
+        "step": 0.05,
+        "value": 1.0,
+        "editable": true
+      },
+      "guide_advanced": {
+        "order": 21,
+        "text": "ui_guide_advanced",
+        "type": "text"
+      },
+      "audiosensitivity": {
+        "order": 22,
+        "text": "ui_audiosensitivity",
+        "type": "slider",
+        "min": 0.4,
+        "max": 3.0,
+        "precision": 2,
+        "step": 0.1,
+        "value": 1.1,
+        "editable": true
+      },
+      "datasource": {
+        "order": 23,
+        "text": "ui_datasource",
+        "type": "combo",
+        "value": "auto",
+        "options": [
+          { "label": "ui_datasource_auto", "value": "auto" },
+          { "label": "ui_datasource_beefweb", "value": "beefweb" },
+          { "label": "ui_datasource_native", "value": "native" },
+          { "label": "ui_datasource_demo", "value": "demo" }
+        ]
+      },
+      "microagenturl": {
+        "order": 24,
+        "text": "ui_microagenturl",
+        "type": "textinput",
+        "value": "http://127.0.0.1:28766"
+      },
+      "beefweburl": {
+        "order": 25,
+        "text": "ui_beefweburl",
+        "type": "textinput",
+        "value": "http://127.0.0.1:8880"
+      },
+      "hotkeyplaypause": {
+        "order": 26,
+        "text": "ui_hotkeyplaypause",
+        "type": "combo",
+        "value": "",
+        "options": [
+          { "label": "ui_hk_auto", "value": "" },
+          { "label": "Ctrl+Alt+Space", "value": "Ctrl+Alt+Space" },
+          { "label": "Ctrl+Shift+Space", "value": "Ctrl+Shift+Space" },
+          { "label": "Ctrl+Alt+P", "value": "Ctrl+Alt+P" },
+          { "label": "Alt+Space", "value": "Alt+Space" },
+          { "label": "F8", "value": "F8" }
+        ]
+      },
+      "hotkeyprev": {
+        "order": 27,
+        "text": "ui_hotkeyprev",
+        "type": "combo",
+        "value": "",
+        "options": [
+          { "label": "ui_hk_auto", "value": "" },
+          { "label": "Ctrl+Alt+Left", "value": "Ctrl+Alt+Left" },
+          { "label": "Ctrl+Shift+Left", "value": "Ctrl+Shift+Left" },
+          { "label": "Alt+Left", "value": "Alt+Left" },
+          { "label": "F7", "value": "F7" }
+        ]
+      },
+      "hotkeynext": {
+        "order": 28,
+        "text": "ui_hotkeynext",
+        "type": "combo",
+        "value": "",
+        "options": [
+          { "label": "ui_hk_auto", "value": "" },
+          { "label": "Ctrl+Alt+Right", "value": "Ctrl+Alt+Right" },
+          { "label": "Ctrl+Shift+Right", "value": "Ctrl+Shift+Right" },
+          { "label": "Alt+Right", "value": "Alt+Right" },
+          { "label": "F9", "value": "F9" }
+        ]
+      }
+    }
+  }
+}
