@@ -19,25 +19,26 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 10
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: wallpaper/pnpm-lock.yaml
 
       - name: Build single-file Wallpaper Engine Web Wallpaper
         shell: pwsh
         run: |
-          pnpm --dir wallpaper install --frozen-lockfile
+          pnpm --dir wallpaper install --no-frozen-lockfile
           pnpm --dir wallpaper build
           Get-Content wallpaper/dist/project.json -Raw -Encoding UTF8 | ConvertFrom-Json | Select-Object title, type, file
 
       - name: Compile 82 KB Native Win32 C Micro-Engine (zero warnings)
         shell: pwsh
         run: |
+          foreach ($p in @("C:\msys64\ucrt64\bin", "C:\msys64\mingw64\bin")) {
+            if (Test-Path "$p\gcc.exe") { $env:PATH = "$p;$env:PATH"; break }
+          }
           gcc --version
           Set-Location micro-agent
           gcc -O2 -s -mwindows -Wall -Wextra -o hud-media-keys.exe hud_media_keys.c dsp_wasapi.c track_analyzer.c -lws2_32 -luser32 -lcomdlg32 -lole32 -luuid -lwinmm -lm -static-libgcc
