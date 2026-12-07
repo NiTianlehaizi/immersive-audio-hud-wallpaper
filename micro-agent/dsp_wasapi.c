@@ -58,8 +58,11 @@ static void biquad_reset(Biquad *q) {
 
 static inline double biquad_step(Biquad *q, double x) {
     double y = q->b0 * x + q->z1;
-    q->z1 = q->b1 * x - q->a1 * y + q->z2;
-    q->z2 = q->b2 * x - q->a2 * y;
+    double z1 = q->b1 * x - q->a1 * y + q->z2;
+    double z2 = q->b2 * x - q->a2 * y;
+    /* Flush IEEE-754 subnormals to zero so silence never triggers ~100x x86 denormal microcode traps */
+    q->z1 = (fabs(z1) < 1e-25) ? 0.0 : z1;
+    q->z2 = (fabs(z2) < 1e-25) ? 0.0 : z2;
     return y;
 }
 
@@ -189,9 +192,11 @@ static int g_cs_init = 0;
 static volatile LONG g_running = 0;
 static HANDLE g_thread = NULL;
 static DspState g_dsp;
-static int g_wasapi_ready = 0;
-static int g_wasapi_channels = 2;
-static int g_last_active = 0;
+static volatile LONG g_wasapi_ready = 0;
+static volatile LONG g_wasapi_sr = 0;
+static volatile LONG g_wasapi_channels = 2;
+static volatile LONG g_last_active = 0;
+static volatile LONG g_frame_seq = 0;
 static double g_comp_gain_db = 0.0;
 static float g_comp_gain_lin = 1.0f;
 
@@ -279,6 +284,12 @@ static void dsp_init_for_rate(DspState *d, int sr) {
     d->power_buf = (float *)malloc((size_t)(d->spec_fft / 2 + 1) * sizeof(float));
     d->terr_db_buf = (float *)malloc((size_t)(d->terr_fft / 2 + 1) * sizeof(float));
 
+    if (!d->ring_l || !d->ring_r || !d->kw_sq || !d->win_spec || !d->win_terr ||
+        !d->fft_re || !d->fft_im || !d->power_buf || !d->terr_db_buf) {
+        dsp_free_buffers(d);
+        return;
+    }
+
     /* Exact `sm(sampleRate, spec_fft, 200, 20)` hybrid linear-log frequency axis */
     double bin_hz = (double)sr / (double)d->spec_fft;
     double nyquist = (double)sr * 0.5;
@@ -321,7 +332,7 @@ static void dsp_init_for_rate(DspState *d, int sr) {
             if (b0 > max_spec_bin) b0 = max_spec_bin;
             if (b1 < 0) b1 = 0;
             if (b1 > max_spec_bin) b1 = max_spec_bin;
-            if (b0 < b1) {
+            if (b0 < b1 && d->bar_map[i].count < 5) {
                 int idx = d->bar_map[i].count++;
                 d->bar_map[i].slices[idx].b0 = b0;
                 d->bar_map[i].slices[idx].b1 = b1;
@@ -351,15 +362,15 @@ static void dsp_init_for_rate(DspState *d, int sr) {
 }
 
 static void dsp_push_stereo(DspState *d, const float *l, const float *r, int n) {
-    if (!d->ring_l || n <= 0) return;
+    if (!d->ring_l || !d->ring_r || !d->kw_sq || n <= 0) return;
     int rl = d->ring_len;
     int kl = d->kw_len;
     int rp = d->ring_pos;
     int kp = d->kw_pos;
     float gain = g_comp_gain_lin;
     for (int i = 0; i < n; i++) {
-        float fl = l[i] * gain;
-        float fr = r[i] * gain;
+        float fl = isfinite(l[i]) ? (l[i] * gain) : 0.0f;
+        float fr = isfinite(r[i]) ? (r[i] * gain) : 0.0f;
         d->ring_l[rp] = fl;
         d->ring_r[rp] = fr;
         if (++rp >= rl) rp = 0;
@@ -367,6 +378,43 @@ static void dsp_push_stereo(DspState *d, const float *l, const float *r, int n) 
         double yl = biquad_step(&d->kw_l2, biquad_step(&d->kw_l1, (double)fl));
         double yr = biquad_step(&d->kw_r2, biquad_step(&d->kw_r1, (double)fr));
         d->kw_sq[kp] = (float)(yl * yl + yr * yr);
+        if (++kp >= kl) kp = 0;
+    }
+    d->ring_pos = rp;
+    d->kw_pos = kp;
+    d->ring_filled += n;
+    if (d->ring_filled > rl) d->ring_filled = rl;
+    d->kw_filled += n;
+    if (d->kw_filled > kl) d->kw_filled = kl;
+}
+
+static void dsp_push_silence(DspState *d, int n) {
+    if (!d->ring_l || !d->ring_r || !d->kw_sq || n <= 0) return;
+    int rl = d->ring_len;
+    int kl = d->kw_len;
+    int rp = d->ring_pos;
+    int kp = d->kw_pos;
+    int bq_zero = (d->kw_l1.z1 == 0.0 && d->kw_l1.z2 == 0.0 &&
+                   d->kw_l2.z1 == 0.0 && d->kw_l2.z2 == 0.0 &&
+                   d->kw_r1.z1 == 0.0 && d->kw_r1.z2 == 0.0 &&
+                   d->kw_r2.z1 == 0.0 && d->kw_r2.z2 == 0.0);
+    for (int i = 0; i < n; i++) {
+        d->ring_l[rp] = 0.0f;
+        d->ring_r[rp] = 0.0f;
+        if (++rp >= rl) rp = 0;
+        if (bq_zero) {
+            d->kw_sq[kp] = 0.0f;
+        } else {
+            double yl = biquad_step(&d->kw_l2, biquad_step(&d->kw_l1, 0.0));
+            double yr = biquad_step(&d->kw_r2, biquad_step(&d->kw_r1, 0.0));
+            d->kw_sq[kp] = (float)(yl * yl + yr * yr);
+            if (d->kw_l1.z1 == 0.0 && d->kw_l1.z2 == 0.0 &&
+                d->kw_l2.z1 == 0.0 && d->kw_l2.z2 == 0.0 &&
+                d->kw_r1.z1 == 0.0 && d->kw_r1.z2 == 0.0 &&
+                d->kw_r2.z1 == 0.0 && d->kw_r2.z2 == 0.0) {
+                bq_zero = 1;
+            }
+        }
         if (++kp >= kl) kp = 0;
     }
     d->ring_pos = rp;
@@ -626,7 +674,8 @@ int dsp_wasapi_build_frame(uint8_t out_buf[IAUD_FRAME_BYTES], uint32_t *out_seq)
 
     d->seq++;
     if (out_seq) *out_seq = d->seq;
-    g_last_active = active;
+    InterlockedExchange(&g_last_active, active ? 1 : 0);
+    InterlockedExchange(&g_frame_seq, (LONG)d->seq);
     LeaveCriticalSection(&g_dsp_cs);
 
     /* Pack exact IAUD v2 header (40 bytes) + float32 arrays (8096 bytes) = 8136 bytes */
@@ -653,6 +702,20 @@ int dsp_wasapi_build_frame(uint8_t out_buf[IAUD_FRAME_BYTES], uint32_t *out_seq)
     return active;
 }
 
+static int check_default_device_changed(IMMDeviceEnumerator *enm, const wchar_t *cur_id) {
+    if (!enm || !cur_id) return 0;
+    IMMDevice *chk = NULL;
+    HRESULT hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enm, eRender, eConsole, &chk);
+    if (FAILED(hr) || !chk) return 1; /* Default endpoint disappeared */
+    LPWSTR chk_id = NULL;
+    hr = IMMDevice_GetId(chk, &chk_id);
+    IMMDevice_Release(chk);
+    if (FAILED(hr) || !chk_id) return 0;
+    int changed = (wcscmp(cur_id, chk_id) != 0) ? 1 : 0;
+    CoTaskMemFree(chk_id);
+    return changed;
+}
+
 static DWORD WINAPI wasapi_capture_thread(LPVOID param) {
     (void)param;
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
@@ -666,6 +729,7 @@ static DWORD WINAPI wasapi_capture_thread(LPVOID param) {
         IAudioClient *client = NULL;
         IAudioCaptureClient *cap = NULL;
         WAVEFORMATEX *pwfx = NULL;
+        LPWSTR cur_dev_id = NULL;
 
         HRESULT hr = CoCreateInstance(
             &LOCAL_CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL,
@@ -679,9 +743,11 @@ static DWORD WINAPI wasapi_capture_thread(LPVOID param) {
             Sleep(1000);
             continue;
         }
+        IMMDevice_GetId(dev, &cur_dev_id);
 
         hr = IMMDevice_Activate(dev, &LOCAL_IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&client);
         if (FAILED(hr) || !client) {
+            if (cur_dev_id) CoTaskMemFree(cur_dev_id);
             IMMDevice_Release(dev);
             IMMDeviceEnumerator_Release(enm);
             Sleep(1000);
@@ -691,6 +757,7 @@ static DWORD WINAPI wasapi_capture_thread(LPVOID param) {
         hr = IAudioClient_GetMixFormat(client, &pwfx);
         if (FAILED(hr) || !pwfx) {
             IAudioClient_Release(client);
+            if (cur_dev_id) CoTaskMemFree(cur_dev_id);
             IMMDevice_Release(dev);
             IMMDeviceEnumerator_Release(enm);
             Sleep(1000);
@@ -699,14 +766,18 @@ static DWORD WINAPI wasapi_capture_thread(LPVOID param) {
 
         int is_float = 0;
         int is_pcm16 = 0;
+        int is_pcm32 = 0;
         if (pwfx->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) {
             is_float = 1;
         } else if (pwfx->wFormatTag == WAVE_FORMAT_PCM && pwfx->wBitsPerSample == 16) {
             is_pcm16 = 1;
+        } else if (pwfx->wFormatTag == WAVE_FORMAT_PCM && pwfx->wBitsPerSample == 32) {
+            is_pcm32 = 1;
         } else if (pwfx->wFormatTag == WAVE_FORMAT_EXTENSIBLE && pwfx->cbSize >= 22) {
             const WAVEFORMATEXTENSIBLE *ex = (const WAVEFORMATEXTENSIBLE *)pwfx;
             if (IsEqualGUID(&ex->SubFormat, &LOCAL_KSDATAFORMAT_SUBTYPE_IEEE_FLOAT)) is_float = 1;
             else if (IsEqualGUID(&ex->SubFormat, &LOCAL_KSDATAFORMAT_SUBTYPE_PCM) && pwfx->wBitsPerSample == 16) is_pcm16 = 1;
+            else if (IsEqualGUID(&ex->SubFormat, &LOCAL_KSDATAFORMAT_SUBTYPE_PCM) && pwfx->wBitsPerSample == 32) is_pcm32 = 1;
         }
 
         int sr = (int)pwfx->nSamplesPerSec;
@@ -726,31 +797,46 @@ static DWORD WINAPI wasapi_capture_thread(LPVOID param) {
             hr = IAudioClient_Start(client);
         }
 
-        if (SUCCEEDED(hr) && cap && (is_float || is_pcm16)) {
+        if (SUCCEEDED(hr) && cap && (is_float || is_pcm16 || is_pcm32)) {
             EnterCriticalSection(&g_dsp_cs);
             if (g_dsp.sample_rate != sr || !g_dsp.ring_l) {
                 dsp_init_for_rate(&g_dsp, sr);
             }
-            g_wasapi_ready = 1;
-            g_wasapi_channels = ch;
             LeaveCriticalSection(&g_dsp_cs);
+            InterlockedExchange(&g_wasapi_sr, sr);
+            InterlockedExchange(&g_wasapi_channels, ch);
+            InterlockedExchange(&g_wasapi_ready, 1);
+            agent_logf("WASAPI connected: sr=%d ch=%d fmt=%s",
+                       sr, ch, is_float ? "f32" : (is_pcm16 ? "s16" : "s32"));
 
             int silent_polls = 0;
+            ULONGLONG last_dev_check = GetTickCount64();
             while (InterlockedCompareExchange(&g_running, 1, 1) == 1) {
+                /* Poll default audio endpoint every 800ms so output device switches reconnect automatically */
+                ULONGLONG now_ms = GetTickCount64();
+                if (now_ms - last_dev_check >= 800) {
+                    last_dev_check = now_ms;
+                    if (check_default_device_changed(enm, cur_dev_id)) {
+                        agent_logf("WASAPI default audio device changed -> reconnecting");
+                        break;
+                    }
+                }
+
                 UINT32 pkt_frames = 0;
                 hr = IAudioCaptureClient_GetNextPacketSize(cap, &pkt_frames);
-                if (FAILED(hr)) break; /* Device invalidated / unplugged -> reconnect cleanly */
+                if (FAILED(hr)) {
+                    agent_logf("WASAPI GetNextPacketSize failed hr=0x%08lx -> reconnecting", (unsigned long)hr);
+                    break; /* Device invalidated / unplugged -> reconnect cleanly */
+                }
 
                 if (pkt_frames == 0) {
                     silent_polls++;
                     /* Push silence zeros after ~80ms with no WASAPI packets so meters & spectrum decay smoothly */
-                    if (silent_polls >= 10 && tmp_l && tmp_r) {
+                    if (silent_polls >= 10) {
                         int z_n = sr / 60;
                         if (z_n > 4096) z_n = 4096;
-                        memset(tmp_l, 0, (size_t)z_n * sizeof(float));
-                        memset(tmp_r, 0, (size_t)z_n * sizeof(float));
                         EnterCriticalSection(&g_dsp_cs);
-                        dsp_push_stereo(&g_dsp, tmp_l, tmp_r, z_n);
+                        dsp_push_silence(&g_dsp, z_n);
                         LeaveCriticalSection(&g_dsp_cs);
                         Sleep(16);
                     } else {
@@ -770,54 +856,73 @@ static DWORD WINAPI wasapi_capture_thread(LPVOID param) {
                     if (num_frames > 0 && tmp_l && tmp_r) {
                         UINT32 n = (num_frames > 65536u) ? 65536u : num_frames;
                         if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) || !data) {
-                            memset(tmp_l, 0, (size_t)n * sizeof(float));
-                            memset(tmp_r, 0, (size_t)n * sizeof(float));
-                        } else if (is_float) {
-                            const float *fp = (const float *)data;
-                            if (ch == 1) {
-                                for (UINT32 i = 0; i < n; i++) { tmp_l[i] = fp[i]; tmp_r[i] = fp[i]; }
-                            } else {
-                                for (UINT32 i = 0; i < n; i++) {
-                                    tmp_l[i] = fp[i * (UINT32)ch];
-                                    tmp_r[i] = fp[i * (UINT32)ch + 1];
+                            EnterCriticalSection(&g_dsp_cs);
+                            dsp_push_silence(&g_dsp, (int)n);
+                            LeaveCriticalSection(&g_dsp_cs);
+                        } else {
+                            if (is_float) {
+                                const float *fp = (const float *)data;
+                                if (ch == 1) {
+                                    for (UINT32 i = 0; i < n; i++) { tmp_l[i] = fp[i]; tmp_r[i] = fp[i]; }
+                                } else {
+                                    for (UINT32 i = 0; i < n; i++) {
+                                        tmp_l[i] = fp[i * (UINT32)ch];
+                                        tmp_r[i] = fp[i * (UINT32)ch + 1];
+                                    }
+                                }
+                            } else if (is_pcm16) {
+                                const int16_t *sp = (const int16_t *)data;
+                                const float inv = 1.0f / 32768.0f;
+                                if (ch == 1) {
+                                    for (UINT32 i = 0; i < n; i++) { float v = sp[i] * inv; tmp_l[i] = v; tmp_r[i] = v; }
+                                } else {
+                                    for (UINT32 i = 0; i < n; i++) {
+                                        tmp_l[i] = sp[i * (UINT32)ch] * inv;
+                                        tmp_r[i] = sp[i * (UINT32)ch + 1] * inv;
+                                    }
+                                }
+                            } else if (is_pcm32) {
+                                const int32_t *sp = (const int32_t *)data;
+                                const float inv = 1.0f / 2147483648.0f;
+                                if (ch == 1) {
+                                    for (UINT32 i = 0; i < n; i++) { float v = (float)sp[i] * inv; tmp_l[i] = v; tmp_r[i] = v; }
+                                } else {
+                                    for (UINT32 i = 0; i < n; i++) {
+                                        tmp_l[i] = (float)sp[i * (UINT32)ch] * inv;
+                                        tmp_r[i] = (float)sp[i * (UINT32)ch + 1] * inv;
+                                    }
                                 }
                             }
-                        } else if (is_pcm16) {
-                            const int16_t *sp = (const int16_t *)data;
-                            const float inv = 1.0f / 32768.0f;
-                            if (ch == 1) {
-                                for (UINT32 i = 0; i < n; i++) { float v = sp[i] * inv; tmp_l[i] = v; tmp_r[i] = v; }
-                            } else {
-                                for (UINT32 i = 0; i < n; i++) {
-                                    tmp_l[i] = sp[i * (UINT32)ch] * inv;
-                                    tmp_r[i] = sp[i * (UINT32)ch + 1] * inv;
-                                }
-                            }
+                            EnterCriticalSection(&g_dsp_cs);
+                            dsp_push_stereo(&g_dsp, tmp_l, tmp_r, (int)n);
+                            LeaveCriticalSection(&g_dsp_cs);
                         }
-                        EnterCriticalSection(&g_dsp_cs);
-                        dsp_push_stereo(&g_dsp, tmp_l, tmp_r, (int)n);
-                        LeaveCriticalSection(&g_dsp_cs);
                     }
                     IAudioCaptureClient_ReleaseBuffer(cap, num_frames);
                     hr = IAudioCaptureClient_GetNextPacketSize(cap, &pkt_frames);
                     if (FAILED(hr)) break;
                 }
-                if (FAILED(hr)) break;
+                if (FAILED(hr)) {
+                    agent_logf("WASAPI capture loop hr=0x%08lx -> reconnecting", (unsigned long)hr);
+                    break;
+                }
             }
             IAudioClient_Stop(client);
+        } else {
+            agent_logf("WASAPI init failed hr=0x%08lx sr=%d ch=%d tag=%u bits=%u",
+                       (unsigned long)hr, sr, ch, (unsigned)pwfx->wFormatTag, (unsigned)pwfx->wBitsPerSample);
         }
 
-        EnterCriticalSection(&g_dsp_cs);
-        g_wasapi_ready = 0;
-        LeaveCriticalSection(&g_dsp_cs);
+        InterlockedExchange(&g_wasapi_ready, 0);
 
         if (cap) IAudioCaptureClient_Release(cap);
         if (pwfx) CoTaskMemFree(pwfx);
         if (client) IAudioClient_Release(client);
+        if (cur_dev_id) CoTaskMemFree(cur_dev_id);
         if (dev) IMMDevice_Release(dev);
         if (enm) IMMDeviceEnumerator_Release(enm);
 
-        if (InterlockedCompareExchange(&g_running, 1, 1) == 1) Sleep(600);
+        if (InterlockedCompareExchange(&g_running, 1, 1) == 1) Sleep(300);
     }
 
     free(tmp_l);
@@ -842,23 +947,20 @@ void dsp_wasapi_stop(void) {
         CloseHandle(g_thread);
         g_thread = NULL;
     }
+    InterlockedExchange(&g_wasapi_ready, 0);
     if (g_cs_init) {
         EnterCriticalSection(&g_dsp_cs);
         dsp_free_buffers(&g_dsp);
-        g_wasapi_ready = 0;
         LeaveCriticalSection(&g_dsp_cs);
     }
 }
 
 void dsp_wasapi_get_status(DspStatus *st) {
     if (!st) return;
-    memset(st, 0, sizeof(*st));
-    if (!g_cs_init) return;
-    EnterCriticalSection(&g_dsp_cs);
-    st->ready = g_wasapi_ready;
-    st->active = g_last_active;
-    st->sample_rate = g_dsp.sample_rate;
-    st->channels = g_wasapi_channels;
-    st->frame_seq = g_dsp.seq;
-    LeaveCriticalSection(&g_dsp_cs);
+    /* Lock-free atomic snapshot so /health responds immediately even during FFT */
+    st->ready = (int)InterlockedCompareExchange(&g_wasapi_ready, 0, 0);
+    st->active = (int)InterlockedCompareExchange(&g_last_active, 0, 0);
+    st->sample_rate = (int)InterlockedCompareExchange(&g_wasapi_sr, 0, 0);
+    st->channels = (int)InterlockedCompareExchange(&g_wasapi_channels, 2, 2);
+    st->frame_seq = (uint32_t)InterlockedCompareExchange(&g_frame_seq, 0, 0);
 }

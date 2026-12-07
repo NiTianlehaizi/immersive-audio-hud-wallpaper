@@ -2,6 +2,15 @@
 
 All notable changes to **Immersive Audio Telemetry HUD (Paper) — Wallpaper Engine Port** are documented in this file.
 
+## [1.0.1] - 2026-12-07
+
+### Fixed (Native C Micro-Engine `v2.2`)
+- **WASAPI Default Output Device Hot-Swap**: Periodically checks the active Windows default audio endpoint (`IMMDevice::GetId`) and automatically reconnects within ~300 ms when switching between headphones, speakers, USB DAC, or Bluetooth devices (also adds 32-bit integer PCM support).
+- **Idle CPU Denormal Fix (~24% → ~0%)**: Flushes IEEE-754 subnormal states in BS.1770 biquad filters, adds a zero-signal silence fast path, and switches `/health` status reads to lock-free atomics so paused idle CPU drops to near zero.
+- **Offline Whole-Track Analyzer Hardening**: Guards `snprintf` JSON appends against buffer truncation/underflow, validates all `realloc` calls, sanitizes non-finite PCM samples, redirects `ffmpeg` stderr to `NUL`, and caps DP beat-tracker onset history at 20 minutes to avoid stalls on long whole-track rips.
+- **Lifecycle & Crash Diagnostics**: Adds a lightweight rotating log (`%LOCALAPPDATA%\ImmersiveHudCache\agent.log`, ≤ 256 KB) and `SetUnhandledExceptionFilter` crash handler.
+- **Autostart Scripts (`install_autostart.bat` / `uninstall_autostart.bat`)**: Sets UTF-8 codepage (`chcp 65001`) and passes paths via environment variables to avoid encoding issues in Chinese directory names.
+
 ## [1.0.0] - 2026-12-06
 
 ### Highlights

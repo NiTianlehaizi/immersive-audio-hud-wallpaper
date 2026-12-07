@@ -36,4 +36,7 @@ void dsp_wasapi_get_status(DspStatus *st);
 void dsp_wasapi_set_comp_gain_db(double gain_db);
 double dsp_wasapi_get_comp_gain_db(void);
 
+/* Lightweight thread-safe diagnostic log (implemented in hud_media_keys.c) */
+void agent_logf(const char *fmt, ...);
+
 #endif /* DSP_WASAPI_H */

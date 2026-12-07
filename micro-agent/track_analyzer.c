@@ -29,6 +29,7 @@
 #define FINE_MAX     48000 /* up to 80 min @ 10Hz fine bins for exact duration-free rebinning */
 #define ONSET_HZ     100   /* 441 samples/frame @ 44100 Hz */
 #define ONSET_HOP    (AN_SR / ONSET_HZ)
+#define ONSET_MAX    120000 /* cap BPM DP beat tracking at first 20 min to avoid stalls on huge whole-track files */
 
 /* ---------- Biquad helpers ---------- */
 typedef struct {
@@ -37,8 +38,10 @@ typedef struct {
 
 static inline double an_bq_step(AnBiquad *q, double x) {
     double y = q->b0 * x + q->z1;
-    q->z1 = q->b1 * x - q->a1 * y + q->z2;
-    q->z2 = q->b2 * x - q->a2 * y;
+    double z1 = q->b1 * x - q->a1 * y + q->z2;
+    double z2 = q->b2 * x - q->a2 * y;
+    q->z1 = (fabs(z1) < 1e-25) ? 0.0 : z1;
+    q->z2 = (fabs(z2) < 1e-25) ? 0.0 : z2;
     return y;
 }
 
@@ -638,6 +641,9 @@ char *track_analyze_json(const char *path_utf8, int subsong, const char *track_i
     if (!CreatePipe(&hRead, &hWrite, &sa, 1 << 20)) return NULL;
     SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
 
+    HANDLE hNullErr = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof(si));
@@ -645,7 +651,7 @@ char *track_analyze_json(const char *path_utf8, int subsong, const char *track_i
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdOutput = hWrite;
-    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    si.hStdError = (hNullErr != INVALID_HANDLE_VALUE) ? hNullErr : NULL;
     si.hStdInput = NULL;
 
     BOOL started = CreateProcessW(
@@ -654,6 +660,7 @@ char *track_analyze_json(const char *path_utf8, int subsong, const char *track_i
         NULL, NULL, &si, &pi
     );
     CloseHandle(hWrite);
+    if (hNullErr != INVALID_HANDLE_VALUE) CloseHandle(hNullErr);
     if (!started) {
         CloseHandle(hRead);
         return NULL;
@@ -705,12 +712,15 @@ char *track_analyze_json(const char *path_utf8, int subsong, const char *track_i
     int w_cnt = 0;
     const int w_target = AN_SR / 10; /* 100ms fine frames */
 
+    int alloc_err = (!dr_rms_l || !dr_rms_r || !dr_pk_l || !dr_pk_r ||
+                     !sub100 || !onset_env || !f_low || !f_mid || !f_high || !f_rms);
+
     uint8_t pipe_buf[65536];
     uint8_t rem_buf[8];
     int rem_bytes = 0;
     int64_t total_frames = 0;
 
-    for (;;) {
+    for (; !alloc_err;) {
         DWORD got = 0;
         BOOL ok = ReadFile(hRead, pipe_buf, sizeof(pipe_buf), &got, NULL);
         if (!ok || got == 0) break;
@@ -729,7 +739,8 @@ char *track_analyze_json(const char *path_utf8, int subsong, const char *track_i
             rem_bytes = 0;
             float lr[2];
             memcpy(lr, rem_buf, 8);
-            double l = lr[0], r = lr[1];
+            double l = isfinite(lr[0]) ? lr[0] : 0.0;
+            double r = isfinite(lr[1]) ? lr[1] : 0.0;
             double mono = 0.5 * (l + r);
             double al = fabs(l), ar = fabs(r);
             blk_sq_l += l * l; blk_sq_r += r * r;
@@ -758,8 +769,8 @@ char *track_analyze_json(const char *path_utf8, int subsong, const char *track_i
         const float *fp = (const float *)(pipe_buf + pos);
 
         for (size_t i = 0; i < n_frames; i++) {
-            double l = fp[i * 2];
-            double r = fp[i * 2 + 1];
+            double l = isfinite(fp[i * 2]) ? fp[i * 2] : 0.0;
+            double r = isfinite(fp[i * 2 + 1]) ? fp[i * 2 + 1] : 0.0;
             double mono = 0.5 * (l + r);
 
             /* TT-DR 3s block */
@@ -769,11 +780,17 @@ char *track_analyze_json(const char *path_utf8, int subsong, const char *track_i
             if (ar > blk_pk_r) blk_pk_r = ar;
             if (++blk_cnt >= blk_target) {
                 if (dr_n >= dr_cap) {
-                    dr_cap *= 2;
-                    dr_rms_l = (double *)realloc(dr_rms_l, (size_t)dr_cap * sizeof(double));
-                    dr_rms_r = (double *)realloc(dr_rms_r, (size_t)dr_cap * sizeof(double));
-                    dr_pk_l  = (double *)realloc(dr_pk_l,  (size_t)dr_cap * sizeof(double));
-                    dr_pk_r  = (double *)realloc(dr_pk_r,  (size_t)dr_cap * sizeof(double));
+                    int ncap = dr_cap * 2;
+                    double *n1 = (double *)realloc(dr_rms_l, (size_t)ncap * sizeof(double));
+                    double *n2 = (double *)realloc(dr_rms_r, (size_t)ncap * sizeof(double));
+                    double *n3 = (double *)realloc(dr_pk_l,  (size_t)ncap * sizeof(double));
+                    double *n4 = (double *)realloc(dr_pk_r,  (size_t)ncap * sizeof(double));
+                    if (n1) dr_rms_l = n1;
+                    if (n2) dr_rms_r = n2;
+                    if (n3) dr_pk_l  = n3;
+                    if (n4) dr_pk_r  = n4;
+                    if (!n1 || !n2 || !n3 || !n4) { alloc_err = 1; break; }
+                    dr_cap = ncap;
                 }
                 dr_rms_l[dr_n] = sqrt(2.0 * blk_sq_l / (double)blk_cnt);
                 dr_rms_r[dr_n] = sqrt(2.0 * blk_sq_r / (double)blk_cnt);
@@ -790,8 +807,11 @@ char *track_analyze_json(const char *path_utf8, int subsong, const char *track_i
             sub_sq += kl * kl + kr * kr;
             if (++sub_cnt >= sub_target) {
                 if (lufs_n >= lufs_cap) {
-                    lufs_cap *= 2;
-                    sub100 = (double *)realloc(sub100, (size_t)lufs_cap * sizeof(double));
+                    int ncap = lufs_cap * 2;
+                    double *ns = (double *)realloc(sub100, (size_t)ncap * sizeof(double));
+                    if (!ns) { alloc_err = 1; break; }
+                    sub100 = ns;
+                    lufs_cap = ncap;
                 }
                 sub100[lufs_n++] = sub_sq / (double)sub_cnt;
                 sub_sq = 0.0;
@@ -805,18 +825,23 @@ char *track_analyze_json(const char *path_utf8, int subsong, const char *track_i
 
             hop_low += bl * bl; hop_mid += bm * bm; hop_high += bh * bh;
             if (++hop_cnt >= ONSET_HOP) {
-                double el = log(1.0 + 100.0 * sqrt(hop_low / (double)hop_cnt));
-                double em = log(1.0 + 100.0 * sqrt(hop_mid / (double)hop_cnt));
-                double eh = log(1.0 + 100.0 * sqrt(hop_high / (double)hop_cnt));
-                double flux = (el > prev_low ? el - prev_low : 0.0) * 1.4
-                            + (em > prev_mid ? em - prev_mid : 0.0) * 1.0
-                            + (eh > prev_high ? eh - prev_high : 0.0) * 0.5;
-                prev_low = el; prev_mid = em; prev_high = eh;
-                if (onset_n >= onset_cap) {
-                    onset_cap *= 2;
-                    onset_env = (float *)realloc(onset_env, (size_t)onset_cap * sizeof(float));
+                if (onset_n < ONSET_MAX) {
+                    double el = log(1.0 + 100.0 * sqrt(hop_low / (double)hop_cnt));
+                    double em = log(1.0 + 100.0 * sqrt(hop_mid / (double)hop_cnt));
+                    double eh = log(1.0 + 100.0 * sqrt(hop_high / (double)hop_cnt));
+                    double flux = (el > prev_low ? el - prev_low : 0.0) * 1.4
+                                + (em > prev_mid ? em - prev_mid : 0.0) * 1.0
+                                + (eh > prev_high ? eh - prev_high : 0.0) * 0.5;
+                    prev_low = el; prev_mid = em; prev_high = eh;
+                    if (onset_n >= onset_cap) {
+                        int ncap = onset_cap * 2;
+                        float *no = (float *)realloc(onset_env, (size_t)ncap * sizeof(float));
+                        if (!no) { alloc_err = 1; break; }
+                        onset_env = no;
+                        onset_cap = ncap;
+                    }
+                    onset_env[onset_n++] = (float)flux;
                 }
-                onset_env[onset_n++] = (float)flux;
                 hop_low = hop_mid = hop_high = 0.0;
                 hop_cnt = 0;
             }
@@ -829,11 +854,17 @@ char *track_analyze_json(const char *path_utf8, int subsong, const char *track_i
             if (am  > w_pk_r) w_pk_r = am;
             if (++w_cnt >= w_target && fine_n < FINE_MAX) {
                 if (fine_n >= fine_cap) {
-                    fine_cap *= 2;
-                    f_low  = (float *)realloc(f_low,  (size_t)fine_cap * sizeof(float));
-                    f_mid  = (float *)realloc(f_mid,  (size_t)fine_cap * sizeof(float));
-                    f_high = (float *)realloc(f_high, (size_t)fine_cap * sizeof(float));
-                    f_rms  = (float *)realloc(f_rms,  (size_t)fine_cap * sizeof(float));
+                    int ncap = fine_cap * 2;
+                    float *nl = (float *)realloc(f_low,  (size_t)ncap * sizeof(float));
+                    float *nm = (float *)realloc(f_mid,  (size_t)ncap * sizeof(float));
+                    float *nh = (float *)realloc(f_high, (size_t)ncap * sizeof(float));
+                    float *nr = (float *)realloc(f_rms,  (size_t)ncap * sizeof(float));
+                    if (nl) f_low  = nl;
+                    if (nm) f_mid  = nm;
+                    if (nh) f_high = nh;
+                    if (nr) f_rms  = nr;
+                    if (!nl || !nm || !nh || !nr) { alloc_err = 1; break; }
+                    fine_cap = ncap;
                 }
                 double inv_w = 1.0 / (double)w_cnt;
                 f_low[fine_n]  = (float)(0.55 * w_pk_l + 0.45 * sqrt(w_sq_l * inv_w));
@@ -876,7 +907,7 @@ char *track_analyze_json(const char *path_utf8, int subsong, const char *track_i
         dr_n++;
     }
 
-    if (total_frames < AN_SR) {
+    if (alloc_err || total_frames < AN_SR) {
         free(dr_rms_l); free(dr_rms_r); free(dr_pk_l); free(dr_pk_r);
         free(sub100); free(onset_env);
         free(f_low); free(f_mid); free(f_high); free(f_rms);
@@ -947,11 +978,21 @@ char *track_analyze_json(const char *path_utf8, int subsong, const char *track_i
     free(sub100); free(onset_env);
     free(f_low); free(f_mid); free(f_high); free(f_rms);
 
-    /* 5. Serialize JSON response */
-    size_t cap = 64 * 1024 + (size_t)num_beats * 12;
+    /* 5. Serialize JSON response with strict bounds checks (never overflows or wraps size_t) */
+    size_t cap = 96 * 1024 + (size_t)num_beats * 16;
     char *json = (char *)malloc(cap);
     if (!json) { free(beats_sec); return NULL; }
     size_t off = 0;
+
+#define APPEND_FMT(...) do { \
+    if (off + 1 < cap) { \
+        int _w = snprintf(json + off, cap - off, __VA_ARGS__); \
+        if (_w > 0) { \
+            if ((size_t)_w >= cap - off) off = cap - 1; \
+            else off += (size_t)_w; \
+        } \
+    } \
+} while (0)
 
     char safe_tid[128] = {0};
     if (track_id) {
@@ -962,33 +1003,32 @@ char *track_analyze_json(const char *path_utf8, int subsong, const char *track_i
         }
     }
 
-    off += (size_t)snprintf(json + off, cap - off,
-        "{\"ok\":true,\"trackId\":\"%s\",\"status\":\"ready\",\"duration\":%.3f,",
-        safe_tid, duration);
-    if (has_dr) off += (size_t)snprintf(json + off, cap - off, "\"dynamicRange\":%d,", dr_val);
-    else        off += (size_t)snprintf(json + off, cap - off, "\"dynamicRange\":null,");
-    if (has_lufs) off += (size_t)snprintf(json + off, cap - off, "\"integratedLufs\":%.2f,", i_lufs);
-    else          off += (size_t)snprintf(json + off, cap - off, "\"integratedLufs\":null,");
-    if (has_bpm)  off += (size_t)snprintf(json + off, cap - off, "\"bpm\":%.1f,\"bpmConfidence\":%.3f,", bpm_val, bpm_conf);
-    else          off += (size_t)snprintf(json + off, cap - off, "\"bpm\":null,\"bpmConfidence\":0,");
+    APPEND_FMT("{\"ok\":true,\"trackId\":\"%s\",\"status\":\"ready\",\"duration\":%.3f,", safe_tid, duration);
+    if (has_dr) APPEND_FMT("\"dynamicRange\":%d,", dr_val);
+    else        APPEND_FMT("\"dynamicRange\":null,");
+    if (has_lufs && isfinite(i_lufs)) APPEND_FMT("\"integratedLufs\":%.2f,", i_lufs);
+    else                              APPEND_FMT("\"integratedLufs\":null,");
+    if (has_bpm && isfinite(bpm_val)) APPEND_FMT("\"bpm\":%.1f,\"bpmConfidence\":%.3f,", bpm_val, isfinite(bpm_conf) ? bpm_conf : 0.0);
+    else                              APPEND_FMT("\"bpm\":null,\"bpmConfidence\":0,");
 
-    off += (size_t)snprintf(json + off, cap - off, "\"beats\":[");
+    APPEND_FMT("\"beats\":[");
     for (int i = 0; i < num_beats; i++) {
-        off += (size_t)snprintf(json + off, cap - off, "%s%.3f", i ? "," : "", beats_sec[i]);
+        APPEND_FMT("%s%.3f", i ? "," : "", isfinite(beats_sec[i]) ? beats_sec[i] : 0.0f);
     }
     free(beats_sec);
 
     const char *w_names[4] = { "low", "mid", "high", "rms" };
     const float *w_arrs[4] = { wf_low, wf_mid, wf_high, wf_rms };
-    off += (size_t)snprintf(json + off, cap - off, "],\"waveform\":{");
+    APPEND_FMT("],\"waveform\":{");
     for (int c = 0; c < 4; c++) {
-        off += (size_t)snprintf(json + off, cap - off, "%s\"%s\":[", c ? "," : "", w_names[c]);
+        APPEND_FMT("%s\"%s\":[", c ? "," : "", w_names[c]);
         for (int i = 0; i < WF_BUCKETS; i++) {
-            off += (size_t)snprintf(json + off, cap - off, "%s%.3f", i ? "," : "", w_arrs[c][i]);
+            APPEND_FMT("%s%.3f", i ? "," : "", isfinite(w_arrs[c][i]) ? w_arrs[c][i] : 0.0f);
         }
-        off += (size_t)snprintf(json + off, cap - off, "]");
+        APPEND_FMT("]");
     }
-    off += (size_t)snprintf(json + off, cap - off, "}}");
+    APPEND_FMT("}}");
+#undef APPEND_FMT
 
     write_file_all_w(cache_w, json, off);
     return json;

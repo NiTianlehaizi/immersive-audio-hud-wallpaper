@@ -35,6 +35,7 @@
 #include <commdlg.h>
 #include <mmsystem.h>
 #include <ctype.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,6 +50,80 @@
 static volatile LONG g_running = 1;
 static volatile LONG g_ws_clients = 0;
 static CRITICAL_SECTION g_analyze_cs;
+static CRITICAL_SECTION g_log_cs;
+static int g_log_cs_init = 0;
+
+/* =========================================================================
+ * Lightweight Rotating Diagnostic Log (%LOCALAPPDATA%\ImmersiveHudCache\agent.log)
+ * ========================================================================= */
+
+static void get_agent_log_path(wchar_t *out, size_t cap) {
+    wchar_t base[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH - 64);
+    if (n == 0 || n >= MAX_PATH - 64) {
+        GetTempPathW(MAX_PATH - 64, base);
+    }
+    wchar_t dir[MAX_PATH];
+    _snwprintf(dir, MAX_PATH, L"%ls\\ImmersiveHudCache", base);
+    CreateDirectoryW(dir, NULL);
+    _snwprintf(out, cap, L"%ls\\agent.log", dir);
+}
+
+void agent_logf(const char *fmt, ...) {
+    if (!fmt) return;
+    if (g_log_cs_init) EnterCriticalSection(&g_log_cs);
+
+    wchar_t log_path[MAX_PATH];
+    get_agent_log_path(log_path, MAX_PATH);
+
+    HANDLE h = CreateFileW(log_path, FILE_APPEND_DATA | GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        LARGE_INTEGER sz;
+        if (GetFileSizeEx(h, &sz) && sz.QuadPart > 262144) {
+            CloseHandle(h);
+            h = CreateFileW(log_path, GENERIC_WRITE,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        }
+    }
+    if (h != INVALID_HANDLE_VALUE) {
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        char line[768];
+        int p = snprintf(line, sizeof(line), "[%04u-%02u-%02u %02u:%02u:%02u.%03u pid=%lu] ",
+                         st.wYear, st.wMonth, st.wDay,
+                         st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
+                         (unsigned long)GetCurrentProcessId());
+        if (p < 0) p = 0;
+        if ((size_t)p < sizeof(line) - 4) {
+            va_list ap;
+            va_start(ap, fmt);
+            int m = vsnprintf(line + p, sizeof(line) - (size_t)p - 3, fmt, ap);
+            va_end(ap);
+            if (m > 0) {
+                p += m;
+                if ((size_t)p > sizeof(line) - 3) p = (int)(sizeof(line) - 3);
+            }
+        }
+        line[p++] = '\r';
+        line[p++] = '\n';
+        DWORD written = 0;
+        WriteFile(h, line, (DWORD)p, &written, NULL);
+        CloseHandle(h);
+    }
+
+    if (g_log_cs_init) LeaveCriticalSection(&g_log_cs);
+}
+
+static LONG WINAPI unhandled_exception_logger(EXCEPTION_POINTERS *ep) {
+    DWORD code = ep && ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionCode : 0;
+    void *addr = ep && ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionAddress : NULL;
+    agent_logf("FATAL unhandled exception code=0x%08lx addr=%p tid=%lu",
+               (unsigned long)code, addr, (unsigned long)GetCurrentThreadId());
+    return EXCEPTION_EXECUTE_HANDLER;
+}
 
 /* =========================================================================
  * Minimal RFC 3174 SHA-1 + Base64 for RFC 6455 WebSocket Handshake
@@ -680,7 +755,7 @@ static DWORD WINAPI client_thread_proc(LPVOID arg) {
         char j[512];
         snprintf(
             j, sizeof(j),
-            "{\"ok\":true,\"agent\":\"hud-media-keys\",\"version\":\"2.1\",\"port\":%d,"
+            "{\"ok\":true,\"agent\":\"hud-media-keys\",\"version\":\"2.2\",\"port\":%d,"
             "\"wasapiReady\":%s,\"active\":%s,\"sampleRate\":%d,\"channels\":%d,"
             "\"hasAnalyzer\":true,\"wsClients\":%ld,\"compGainDb\":%.2f}",
             port,
@@ -704,6 +779,7 @@ static DWORD WINAPI client_thread_proc(LPVOID arg) {
         snprintf(j, sizeof(j), "{\"ok\":true,\"compGainDb\":%.2f}", applied);
         send_http_response(client, 200, "OK", j);
     } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/shutdown") == 0) {
+        agent_logf("Received POST /api/shutdown -> stopping cleanly");
         send_http_response(client, 200, "OK", "{\"ok\":true,\"stopping\":true}");
         InterlockedExchange(&g_running, 0);
     } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/analyze") == 0) {
@@ -837,17 +913,20 @@ static int run_server(int port) {
     HANDLE hMutex = CreateMutexA(NULL, TRUE, mutex_name);
     if (!hMutex || GetLastError() == ERROR_ALREADY_EXISTS) {
         if (hMutex) CloseHandle(hMutex);
+        agent_logf("Startup skipped: instance already running on port %d", port);
         return 0; /* Already running cleanly */
     }
 
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        agent_logf("WSAStartup failed");
         CloseHandle(hMutex);
         return 1;
     }
 
     SOCKET srv = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (srv == INVALID_SOCKET) {
+        agent_logf("socket() failed err=%d", WSAGetLastError());
         WSACleanup();
         CloseHandle(hMutex);
         return 1;
@@ -864,11 +943,14 @@ static int run_server(int port) {
 
     if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) == SOCKET_ERROR ||
         listen(srv, 32) == SOCKET_ERROR) {
+        agent_logf("bind/listen failed on port %d err=%d", port, WSAGetLastError());
         closesocket(srv);
         WSACleanup();
         CloseHandle(hMutex);
         return 1;
     }
+
+    agent_logf("Micro-engine v2.2 started on 127.0.0.1:%d", port);
 
     timeBeginPeriod(1);
     InitializeCriticalSection(&g_analyze_cs);
@@ -911,11 +993,16 @@ static int run_server(int port) {
     WSACleanup();
     ReleaseMutex(hMutex);
     CloseHandle(hMutex);
+    agent_logf("Micro-engine exited cleanly");
     return 0;
 }
 
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShowCmd) {
     (void)hInst; (void)hPrev; (void)nShowCmd;
+    InitializeCriticalSection(&g_log_cs);
+    g_log_cs_init = 1;
+    SetUnhandledExceptionFilter(unhandled_exception_logger);
+
     int port = DEFAULT_PORT;
     int do_stop = 0;
 

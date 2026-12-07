@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 setlocal
 set "EXE=%~dp0hud-media-keys.exe"
 set "LNK=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\ImmersiveHudMediaKeys.lnk"
@@ -12,5 +13,5 @@ if exist "%LNK%" (
 ) else (
     echo [INFO] 未发现已安装的开机自启快捷方式。
 )
-echo [OK] 播控微代理已停止。
+echo [OK] 原生音频微引擎已停止。
 pause
